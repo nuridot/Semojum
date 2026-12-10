@@ -1,6 +1,6 @@
 namespace Semojum.Core;
 
-public sealed record VisualChoice(string ElementType, int Option, string Label);
+public sealed record VisualChoice(string ElementType, int Option, string Label, int DisplayOrder = 0);
 
 public sealed class VisualOptionCatalog
 {
@@ -9,7 +9,9 @@ public sealed class VisualOptionCatalog
     public VisualOptionCatalog(IEnumerable<VisualChoice> entries)
     {
         var choices = entries.GroupBy(e => e.ElementType switch { "image" => "figure", "chart_graph" => "chart", var type => type })
-            .ToDictionary(group => group.Key, group => group.ToArray());
+            .ToDictionary(group => group.Key, group => group
+                .OrderBy(row => row.DisplayOrder <= 0)
+                .ThenBy(row => row.DisplayOrder > 0 ? row.DisplayOrder : 0).ToArray());
         if (choices.Count == 0 || choices.Values.Any(rows => rows.Any(r => r.Option <= 0 || string.IsNullOrWhiteSpace(r.Label))
                 || rows.Select(r => r.Option).Distinct().Count() != rows.Length))
             throw new System.IO.InvalidDataException("AI 설명 유형 목록이 올바르지 않습니다.");
