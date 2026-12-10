@@ -28,7 +28,8 @@ public sealed class SettingsClient(SemojumApiClient api)
         {
             var data = await api.SendAuthenticatedAsync(HttpMethod.Get, "/api/users/visual-options", cancellationToken: ct);
             var rows = data.EnumerateArray().Select(row => new VisualChoice(
-                row.GetProperty("elementType").GetString()!, row.GetProperty("option").GetInt32(), row.GetProperty("label").GetString()!));
+                row.GetProperty("elementType").GetString()!, row.GetProperty("option").GetInt32(), row.GetProperty("label").GetString()!,
+                row.TryGetProperty("displayOrder", out var order) ? order.GetInt32() : 0));
             return new VisualOptionCatalog(rows);
         }
         catch (SemojumApiException ex) when (ex.Status == System.Net.HttpStatusCode.NotFound)

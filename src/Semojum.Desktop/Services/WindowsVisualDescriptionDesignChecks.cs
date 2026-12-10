@@ -214,7 +214,62 @@ internal static class WindowsVisualDescriptionDesignChecks
         }
         finally { await window.ReleaseResourcesAsync(); window.PrepareSmokeShutdown(); window.Close(); }
 
+        await RunNumberedAsync(directory, check);
+
         Task Open(Func<VisualDescriptionDialog,Task> inspect) => WindowsSmoke.WithModal(() => window.ExecuteAsync("visualDescriptions"),inspect);
+    }
+
+    private static async Task RunNumberedAsync(string directory, Action<bool, string> check)
+    {
+        using var service = new SettingsFixture(numbered: true);
+        using var http = new HttpClient(service);
+        var api = new SemojumApiClient(http);
+        await api.LoginAsync("fixture", "fixture");
+        var window = new MainWindow(smoke: true, testWithoutAccount: true, apiClient: api);
+        window.Show();
+        try
+        {
+            await WindowsSmoke.WithModal(() => window.ExecuteAsync("visualDescriptions"), async (VisualDescriptionDialog dialog) =>
+            {
+                check(Items<CheckBox>(dialog).Select(c => c.Content as string).SequenceEqual(["자세히", "기본", "생략", "별책 참조", "줄글", "단순"]),
+                    "Numbered settings show ranked catalog labels before unranked labels");
+                check(Equals(Items<ComboBox>(dialog).Single().SelectedValue, 2), "Catalog reordering preserves the explicitly saved default ID");
+                check(Choice(dialog, "그림 자세히").IsChecked == true && Choice(dialog, "그림 생략").IsChecked == false,
+                    "Numbered settings restore enabled choices by ID instead of label or position");
+                Choice(dialog, "그림 자세히").IsChecked = false;
+                List(dialog).SelectedIndex = 1;
+                check(Items<CheckBox>(dialog).All(c => c.IsChecked == true) && Equals(Items<ComboBox>(dialog).Single().SelectedValue, 0),
+                    "An unrestricted category enables every choice and retains the AI default");
+                Items<ComboBox>(dialog).Single().SelectedValue = 5;
+                List(dialog).SelectedIndex = 3;
+                check(Items<CheckBox>(dialog).Count() == 10, "All ten diagram options are available");
+                var last = Items<CheckBox>(dialog).Last();
+                last.BringIntoView();
+                await dialog.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
+                dialog.UpdateLayout();
+                var point = last.TranslatePoint(new Point(), dialog);
+                check(point.Y >= 0 && point.Y + last.ActualHeight <= dialog.ActualHeight, "The last numbered diagram option scrolls into view");
+                await WindowsSmoke.RenderElementAsync(dialog, Path.Combine(directory, "visual-types-numbered.png"));
+                Press(dialog, "확인");
+            });
+            var saved = window.Session.Options.VisualOptions!;
+            check(saved["image"].Options.SequenceEqual([2]) && saved["image"].DefaultOption == 2 && saved["table"].DefaultOption == 5,
+                "Confirm saves selected numeric IDs and defaults through the account API");
+            check(service.Stored["visualDescriptions"] is null && service.Writes == 1, "Numbered account writes omit legacy labels");
+            await WindowsSmoke.WithModal(() => window.ExecuteAsync("visualDescriptions"), (VisualDescriptionDialog dialog) =>
+            {
+                check(Choice(dialog, "그림 자세히").IsChecked == false && Equals(Items<ComboBox>(dialog).Single().SelectedValue, 2),
+                    "Reopening numbered settings restores the saved restriction and explicit default");
+                Items<Button>(dialog).Single(b => AutomationProperties.GetName(b) == "기본값 복원").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                check(Items<CheckBox>(dialog).All(c => c.IsChecked == true) && Equals(Items<ComboBox>(dialog).Single().SelectedValue, 0),
+                    "Restoring numbered defaults enables all choices without inventing a preferred ID");
+                Press(dialog, "확인");
+                return Task.CompletedTask;
+            });
+            check(window.Session.Options.VisualOptions!.Values.All(v => v.Options.Length == 0 && v.DefaultOption == 0),
+                "Restored defaults save unrestricted maps for every category");
+        }
+        finally { await window.ReleaseResourcesAsync(); window.PrepareSmokeShutdown(); window.Close(); }
     }
 
     private static ListBox List(Window window) => Items<ListBox>(window).Single(b => AutomationProperties.GetName(b) == "자료 유형");
@@ -230,9 +285,10 @@ internal static class WindowsVisualDescriptionDesignChecks
         }
     }
 
-    private sealed class SettingsFixture : HttpMessageHandler
+    private sealed class SettingsFixture(bool numbered = false) : HttpMessageHandler
     {
-        internal JsonObject Stored { get; private set; } = new() { ["formId"]="builtin:EXAM", ["pageNumberLine"]="odd" };
+        internal JsonObject Stored { get; private set; } = new() { ["formId"]="builtin:EXAM", ["pageNumberLine"]="odd",
+            ["visualOptions"] = numbered ? JsonNode.Parse("""{"image":{"options":[2,12],"defaultOption":2},"table":{"options":[],"defaultOption":0}}""") : null };
         internal int Writes { get; private set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
@@ -251,6 +307,17 @@ internal static class WindowsVisualDescriptionDesignChecks
                     result = Stored;
                     break;
                 case "/api/users/visual-options":
+                    if (numbered)
+                    {
+                        var common = new (int Id, string Label)[] { (1, "생략"), (2, "기본"), (6, "별책 참조"), (7, "줄글"), (11, "단순"), (12, "자세히") };
+                        var table = new (int Id, string Label)[] { (1, "테두리 없음"), (2, "테두리+구분선"), (3, "행열 바꿈"), (4, "테두리만"), (5, "번호 체계") };
+                        var diagram = common.Concat(new (int Id, string Label)[] { (8, "가계도(상향식)"), (9, "다른 유형으로 본 골격 첫째"), (10, "흐름도"), (13, "다른 유형으로 본 골격 둘째") }).ToArray();
+                        result = JsonSerializer.SerializeToNode(new[] { "image", "table", "chart_graph", "diagram", "cartoon" }
+                            .SelectMany(type => (type == "table" ? table : type == "diagram" ? diagram : common)
+                                .Select(row => new { elementType = type, option = row.Id, label = row.Label,
+                                    displayOrder = type == "image" ? row.Id == 12 ? 1 : row.Id == 2 ? 2 : 0 : 0 })))!;
+                        break;
+                    }
                     return new HttpResponseMessage(HttpStatusCode.NotFound)
                     { Content = new StringContent("""{"isSuccess":false,"code":"NOT_FOUND","message":"이전 서버"}""", Encoding.UTF8, "application/json") };
             }
