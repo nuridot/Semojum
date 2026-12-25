@@ -49,6 +49,10 @@ internal static class WindowsUsageDesignChecks
             var fill = usageBar?.Template.FindName("RangeFill", usageBar) as FrameworkElement;
             var track = usageBar?.Template.FindName("UsageTrack", usageBar) as FrameworkElement;
             var balance = Descendants(dialog).OfType<TextBlock>().Single(t => System.Windows.Automation.AutomationProperties.GetAutomationId(t) == "OrganizationCreditBalance");
+            var couponHint = Descendants(dialog).OfType<TextBlock>().SingleOrDefault(t => System.Windows.Automation.AutomationProperties.GetAutomationId(t) == "OrganizationCouponHint");
+            var couponPercentages = UsageDialog.UsagePercentages(JsonSerializer.SerializeToElement(new { myCredits = 1749, orgAllocated = 10000, orgUsed = 1749, orgRemaining = 13251 }));
+            check(couponHint is { IsVisible: true, Text: "쿠폰 포함" } && couponPercentages is { Organization: 17.49, OrganizationUsed: 1749 },
+                "Institution remaining credits show 쿠폰 포함 while the contract bar uses orgUsed ÷ orgAllocated even when coupons lift orgRemaining above orgAllocated");
             check(!Descendants(dialog).OfType<FrameworkElement>().Any(e => System.Windows.Automation.AutomationProperties.GetAutomationId(e) is "OrganizationCreditAllocation" or "OrganizationCreditPurchase")
                   && !Descendants(dialog).OfType<TextBlock>().Any(t => t.Text.Contains("할당", StringComparison.Ordinal)),
                 "The institution credit card has no allocation caption or purchase button, as in the final design");

@@ -24,10 +24,15 @@ public sealed record InstitutionRequestDetails(string? AccountAlias = null, stri
 /// <summary>CreatedAt may be null right after submission; Details is null for requests made before the fields existed.</summary>
 public sealed record InstitutionRequest(Guid Id, string Type, string Status, string? Message, string? CreatedAt, InstitutionRequestDetails? Details = null);
 public sealed record InstitutionLockResult(string LoginId, string Status, int CanceledJobs);
-/// <summary>AmountKrw includes VAT; the requester fields and the quote are null for orders recorded without a request.</summary>
+/// <summary>AmountKrw includes VAT, while SupplyAmountKrw and VatAmountKrw carry the server's pre-tax supply price and VAT; the requester fields and the quote are null for orders recorded without a request.</summary>
 public sealed record InstitutionOrder(Guid Id, string OrderDate, string Description, long AmountKrw, long? CreditAmount,
     string? PaidAt, string InvoiceStatus, string? ReceiptFileName,
-    string? RequestedBy = null, string? RequestedByRole = null, string? RequestedAt = null, string? QuoteFileName = null);
+    string? RequestedBy = null, string? RequestedByRole = null, string? RequestedAt = null, string? QuoteFileName = null,
+    long? SupplyAmountKrw = null, long? VatAmountKrw = null)
+{
+    public long DisplaySupplyAmountKrw => SupplyAmountKrw ?? AmountKrw;
+    public string SupplyAmountLabel => $"{DisplaySupplyAmountKrw:N0}원 (부가세 별도)";
+}
 public sealed record InstitutionOrders(string? ReceiptEmail, InstitutionOrder[] Items);
 public sealed record InstitutionReceipt(string FileName, string Url);
 public sealed record InstitutionContract(string Number, string Status, string? Start, string? End);
@@ -35,8 +40,11 @@ public sealed record InstitutionInvoice(string Number, string Status, long Total
 public sealed record InstitutionSharedDocument(Guid Id, string Number, string Type, string? Invoice);
 /// <summary>Category is MAINTENANCE, RELEASE, MATERIAL or null; the institution page's 분류 column shows Scope.</summary>
 public sealed record InstitutionNotice(Guid Id, string Scope, string Title, string Body, string? StartsOn, string? EndsOn, string CreatedAt, string? Category = null);
-/// <summary>The server's VAT-inclusive estimate for a credit request; the unit price is a server setting the app never applies itself.</summary>
-public sealed record InstitutionCreditEstimate(long Credits, decimal UnitPriceKrw, long AmountKrw);
+/// <summary>The server's estimate for a credit request; SupplyAmountKrw is shown with (부가세 별도) and never recalculated on the client.</summary>
+public sealed record InstitutionCreditEstimate(long Credits, decimal UnitPriceKrw, long AmountKrw, long? SupplyAmountKrw = null, long? VatAmountKrw = null)
+{
+    public long DisplaySupplyAmountKrw => SupplyAmountKrw ?? AmountKrw;
+}
 
 /// <summary>Institution-scoped API; server authorization and response validation remain authoritative.</summary>
 public sealed class InstitutionClient(SemojumApiClient api, Guid? expectedSession = null)
@@ -92,14 +100,13 @@ public sealed class InstitutionClient(SemojumApiClient api, Guid? expectedSessio
             Text(x,"status"), Text(x,"role"), OptionalText(x,"lastLoginAt"), Number(x,"usedCredits"), Boolean(x,"self"),
             OptionalText(x,"email"), OptionalLong(x,"creditLimit"), OptionalLong(x,"monthUsedCredits"), OptionalText(x,"createdAt"), OptionalText(x,"lockedAt"))).ToArray());
     }
-    /// <summary>계정 상세 [저장]: PUT overwrites alias, email and the monthly limit together, so a field left null is cleared (limit null = 제한 없음, 0 = 크레딧 없음).</summary>
-    public async Task UpdateAccountAsync(string loginId, string? alias, string? email, long? creditLimit, CancellationToken ct = default)
+    /// <summary>계정 상세 [저장]: PUT overwrites alias and the monthly limit together, so a field left null is cleared (limit null = 제한 없음, 0 = 크레딧 없음).</summary>
+    public async Task UpdateAccountAsync(string loginId, string? alias, long? creditLimit, CancellationToken ct = default)
     {
-        alias = string.IsNullOrWhiteSpace(alias) ? null : alias.Trim(); email = string.IsNullOrWhiteSpace(email) ? null : email.Trim();
+        alias = string.IsNullOrWhiteSpace(alias) ? null : alias.Trim();
         if (alias?.Length > 50) throw new ArgumentException("별칭은 50자까지 입력할 수 있습니다.", nameof(alias));
-        if (email is not null && (email.Length > 100 || !IsReceiptEmail(email))) throw new ArgumentException("이메일 주소 형식을 확인해 주세요.", nameof(email));
         if (creditLimit < 0) throw new ArgumentException("한 달 크레딧 한도는 0 이상이어야 합니다.", nameof(creditLimit));
-        _ = await Send(HttpMethod.Put,"/api/org/accounts/" + LoginPath(loginId),new { alias, email, creditLimit },ct);
+        _ = await Send(HttpMethod.Put,"/api/org/accounts/" + LoginPath(loginId),new { alias, creditLimit },ct);
     }
     public async Task<InstitutionAccountJobs> AccountJobsAsync(string loginId, DateOnly? from = null, DateOnly? to = null, CancellationToken ct = default)
     {
@@ -148,8 +155,8 @@ public sealed class InstitutionClient(SemojumApiClient api, Guid? expectedSessio
         var unitPrice = Field(r, "unitPriceKrw");
         if (unitPrice.ValueKind != JsonValueKind.Number || !unitPrice.TryGetDecimal(out var price) || price < 0)
             throw Invalid();
-        var estimate = new InstitutionCreditEstimate(Number(r,"credits"), price, Number(r,"amountKrw"));
-        return estimate.Credits == credits && estimate.AmountKrw >= 0 ? estimate : throw Invalid();
+        var estimate = new InstitutionCreditEstimate(Number(r,"credits"), price, Number(r,"amountKrw"), OptionalLong(r,"supplyAmountKrw"), OptionalLong(r,"vatAmountKrw"));
+        return estimate.Credits == credits && estimate.AmountKrw >= 0 && (estimate.SupplyAmountKrw is null or >= 0) && (estimate.VatAmountKrw is null or >= 0) ? estimate : throw Invalid();
     }
     public async Task CancelRequestAsync(Guid id, CancellationToken ct = default) => _ = await Send(HttpMethod.Delete,"/api/org/requests/" + IdPath(id),null,ct);
     public async Task SetAliasAsync(string loginId, string? alias, CancellationToken ct = default)
@@ -165,9 +172,15 @@ public sealed class InstitutionClient(SemojumApiClient api, Guid? expectedSessio
     public async Task<InstitutionOrders> OrdersAsync(CancellationToken ct = default)
     {
         var r = await Send(HttpMethod.Get,"/api/org/orders",null,ct);
-        return new(OptionalText(r,"receiptEmail"), Array(Field(r,"items")).Select(x => new InstitutionOrder(Id(x,"id"), Text(x,"orderDate"), Text(x,"description"),
-            Number(x,"amountKrw"), OptionalLong(x,"creditAmount"), OptionalText(x,"paidAt"), Text(x,"invoiceStatus"), OptionalText(x,"receiptFileName") is { } receipt ? DisplayFileName.Normalize(receipt) : null,
-            OptionalText(x,"requestedBy"), OptionalText(x,"requestedByRole"), OptionalText(x,"requestedAt"), OptionalText(x,"quoteFileName") is { } quote ? DisplayFileName.Normalize(quote) : null)).ToArray());
+        return new(OptionalText(r,"receiptEmail"), Array(Field(r,"items")).Select(x =>
+        {
+            var supply = OptionalLong(x,"supplyAmountKrw"); var vat = OptionalLong(x,"vatAmountKrw");
+            if (supply < 0 || vat < 0) throw Invalid();
+            return new InstitutionOrder(Id(x,"id"), Text(x,"orderDate"), Text(x,"description"),
+                Number(x,"amountKrw"), OptionalLong(x,"creditAmount"), OptionalText(x,"paidAt"), Text(x,"invoiceStatus"), OptionalText(x,"receiptFileName") is { } receipt ? DisplayFileName.Normalize(receipt) : null,
+                OptionalText(x,"requestedBy"), OptionalText(x,"requestedByRole"), OptionalText(x,"requestedAt"), OptionalText(x,"quoteFileName") is { } quote ? DisplayFileName.Normalize(quote) : null,
+                supply, vat);
+        }).ToArray());
     }
     /// <summary>A bare address such as account@kblib.or.kr; display names (「이름 &lt;a@b&gt;」) are not accepted.</summary>
     public static bool IsReceiptEmail(string email) => email.Length <= 254 && System.Net.Mail.MailAddress.TryCreate(email, out var address) && address.Address == email;

@@ -19,12 +19,12 @@ internal static class WindowsInstitutionVisualChecks
         var jobs = new InstitutionAccountJobs("kblib02", "수학 담당", "2026-08-01", "2026-08-31",
             [new("job", "문서.pdf", "IMAGE", "DONE", 14, 14, 0, 11, null, null), new("job2", "둘째.pdf", "IMAGE", "DONE", 28, 28, 0, null, null, null)], 42, 11);
         var notice = new InstitutionNotice(Guid.NewGuid(), "ORG", "크레딧 소진 임박 안내", "운영자가 보낸 실제 공지 내용입니다.", null, null, "2026-08-13", "MAINTENANCE");
-        var order = new InstitutionOrder(Guid.NewGuid(), "2026-06-02", "크레딧 추가 · 3,000", 780000, 3000, null, "PENDING", null, "kblib00", "ROLE_ORG_ADMIN", "2026-06-02T02:20:00Z", "견적서_20260602.pdf");
+        var order = new InstitutionOrder(Guid.NewGuid(), "2026-06-02", "크레딧 추가 · 3,000", 780000, 3000, null, "PENDING", null, "kblib00", "ROLE_ORG_ADMIN", "2026-06-02T02:20:00Z", "견적서_20260602.pdf", 709090, 70910);
         var views = new (Window Window, string Name, double Width, double Height, string Asset)[]
         {
             (new InstitutionRequestDialog(true, (_, _) => Task.CompletedTask), "institution-account-request.png", 640, 318, "institution-account-request-close.svg"),
             (new InstitutionRequestDialog(false, (_, _) => Task.CompletedTask), "institution-credit-request.png", 600, 250, "institution-credit-request-close.svg"),
-            (new InstitutionAccountDetailDialog(account, jobs, _ => Task.CompletedTask, (_, _, _) => Task.CompletedTask), "institution-account-detail.png", 560, 462, "institution-account-detail-close.svg"),
+            (new InstitutionAccountDetailDialog(account, jobs, _ => Task.CompletedTask, (_, _) => Task.CompletedTask), "institution-account-detail.png", 560, 418, "institution-account-detail-close.svg"),
             (new InstitutionNoticeDialog(notice, true), "institution-notice-detail.png", 560, 206, "institution-notice-detail-close.svg"),
             (new InstitutionOrderDialog(order, null, () => Task.CompletedTask), "institution-order-detail.png", 560, 382, "institution-order-detail-close.svg")
         };
@@ -42,11 +42,11 @@ internal static class WindowsInstitutionVisualChecks
                 var texts = Descendants(window).OfType<TextBlock>().Where(t => t.IsVisible).ToArray();
                 if (window is InstitutionAccountDetailDialog detail)
                 {
-                    check(AtPoint(detail.AliasBox, 203, 69) && AtPoint(detail.EmailBox, 203, 113) && AtPoint(detail.LimitBox, 203, 157)
-                        && detail.AliasBox.Text == account.Alias && detail.EmailBox.Text == account.Email && detail.LimitBox.Text == "2,000",
-                        "F1 account details show editable server values in all three design rows");
+                    check(AtPoint(detail.AliasBox, 203, 69) && AtPoint(detail.LimitBox, 203, 113)
+                        && detail.AliasBox.Text == account.Alias && detail.LimitBox.Text == "2,000" && !texts.Any(t => t.Text == "메일"),
+                        "F1 account details show editable server values without a contact email row");
                     check(texts.Any(t => t.Text == "활성") && texts.Any(t => t.Text == "2026-02-24") && texts.Any(t => t.Text == "1,140")
-                        && AtPoint(detail.LockButton, 25, 413) && AtPoint(detail.SaveButton, 447, 413), "F1 account state and monthly usage render beside the designed lock and save actions");
+                        && AtPoint(detail.LockButton, 25, 369) && AtPoint(detail.SaveButton, 447, 369), "F1 account state and monthly usage render beside the designed lock and save actions");
                     check(!detail.Jobs.IsVisible && texts.Any(t => t.Text == "문서.pdf"), "F1 initially shows the latest job on one row");
                     detail.RecentJobs.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); window.UpdateLayout();
@@ -57,10 +57,10 @@ internal static class WindowsInstitutionVisualChecks
                 }
                 else if (window is InstitutionOrderDialog orderDetail)
                 {
-                    check(texts.Any(t => t.Text == "주문 상세 · 06-02") && texts.Any(t => t.Text == "780,000원 (부가세 포함)") && texts.Any(t => t.Text == "미납")
+                    check(texts.Any(t => t.Text == "주문 상세 · 06-02") && texts.Any(t => t.Text == "709,090원 (부가세 별도)") && texts.Any(t => t.Text == "미납")
                         && texts.Any(t => t.Text == "2026-06-02" && (string?)t.ToolTip == "kblib00 · 관리자 · 2026-06-02 11:20")
                         && orderDetail.QuoteButton.IsVisible && AtPoint(orderDetail.QuoteButton, 25, 333),
-                        "F1 order detail shows the actual date, VAT-inclusive amount, recipient and original request metadata, with the quote on the left");
+                        "F1 order detail shows the actual date, supply amount with (부가세 별도), recipient and original request metadata, with the quote on the left");
                 }
                 else if (window is InstitutionNoticeDialog noticeDetail)
                 {
@@ -105,7 +105,7 @@ internal static class WindowsInstitutionVisualChecks
         foreach (var since in new string?[] { "2026-10-21T15:12:00Z", null })
         {
             var member = account with { LoginId = "kblib03", Alias = null, Status = "INACTIVE", MonthUsedCredits = 0, LockedAt = since };
-            var locked = new InstitutionAccountDetailDialog(member, jobs with { Items = [] }, _ => Task.CompletedTask, (_, _, _) => Task.CompletedTask);
+            var locked = new InstitutionAccountDetailDialog(member, jobs with { Items = [] }, _ => Task.CompletedTask, (_, _) => Task.CompletedTask);
             locked.Show();
             try
             {

@@ -8,6 +8,7 @@ internal static class FileNotices
     internal static NoticeDialog RetryFailed(string detail) => new("실패한 쪽을 다시 변환하지 못했습니다.", detail, ["닫기"], error: true, width: 480, height: 178);
     internal static NoticeDialog MissingDrafts() => new("이 블록에는 대체 초안이 없습니다.", "그림 설명 · 표 점역 초안이 있는 블록을 고르십시오.", ["확인"], NoticeTone.Information, width: 480, height: 178);
     internal static NoticeDialog ServerSaveFailed(string detail) => new NoticeDialog("서버에 저장하지 못했습니다.", "이 컴퓨터의 .smj 파일에는 저장했습니다.", ["확인"], width: 480, height: 178) { ToolTip = detail };
+    internal static NoticeDialog ForeignServerSaveRejected(string? detail = null) => new NoticeDialog("다른 기관의 작업이라 서버에 저장할 수 없습니다.", "이 컴퓨터의 파일에만 저장됩니다.", ["확인"], NoticeTone.Information, width: 500, height: 178) { ToolTip = string.IsNullOrWhiteSpace(detail) ? null : detail };
     internal static NoticeDialog PartialServerSave(int total, int saved, string failures) => new($"{total}쪽 중 {saved}쪽만 서버에 저장했습니다.", $"저장하지 못한 쪽: {failures}", ["실패한 쪽 다시 저장", "취소"], width: 520, height: 178);
     internal static PdfPasswordDialog EncryptedPdf(bool wrongPassword = false) => new(wrongPassword);
     internal static NoticeDialog ServerSettingsUnavailable() => new("서버 설정을 불러오지 못했습니다.", "저장해 둔 .smj 파일은 열 수 있습니다. 변환은 연결이 돌아온 뒤에 할 수 있습니다.", ["확인"], width: 480, height: 198);

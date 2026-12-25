@@ -6,9 +6,10 @@ namespace Semojum.Desktop.Dialogs;
 
 public sealed class PageReconversionDialog : ConversionFormDialog
 {
+    public const string CreditDeductionNotice = "재변환에 성공한 쪽은 크레딧이 다시 차감됩니다.";
     public PageReconversion? Selection { get; private set; }
     public PageReconversionDialog(int page, IReadOnlySet<int> available,
-        Func<int, bool> hasEdits, string? initialModel = null) : base("쪽 재변환", 600, 486)
+        Func<int, bool> hasEdits, string? initialModel = null) : base("쪽 재변환", 600, 514)
     {
         var rows = new StackPanel();
         Fields.Children.Add(Card(rows, new(16, 12, 16, 12)));
@@ -28,6 +29,16 @@ public sealed class PageReconversionDialog : ConversionFormDialog
         var proof = new ProofModelSelector(initialModel);
         FormRow(rows, "지금 설정", new TextBlock { Text = proof.Label, Height = 20, FontSize = 14, Foreground = EditorModalDesign.Color("#5F5F5F"), VerticalAlignment = VerticalAlignment.Center }, 162);
         Section("교열 모델").Children.Add(proof);
+        Fields.Children.Add(new TextBlock
+        {
+            Text = CreditDeductionNotice,
+            FontSize = 12,
+            Height = 16,
+            LineHeight = 16,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+            Foreground = EditorModalDesign.Color("#5F5F5F"),
+            Margin = new(0, 12, 0, 0)
+        });
         CancelButton();
         FooterButton("재변환", () =>
         {

@@ -46,7 +46,9 @@ internal sealed class InstitutionOrderDialog : InstitutionFormDialog
         }
         Field(card, "일자", date, true);
         Field(card, "내용", Value(order.Description), true);
-        Field(card, "금액", Value($"{order.AmountKrw:N0}원 (부가세 포함)"), true);
+        var amount = Value(order.SupplyAmountLabel);
+        if (order.VatAmountKrw is { } vat) amount.ToolTip = $"부가세 {vat:N0}원 · 합계 {order.AmountKrw:N0}원";
+        Field(card, "금액", amount, true);
         var paid = !string.IsNullOrWhiteSpace(order.PaidAt);
         var status = Value(paid ? "완납" : "미납"); status.Foreground = Ink(paid ? "#107C10" : "#C42B1C");
         Field(card, "결제", status, true);

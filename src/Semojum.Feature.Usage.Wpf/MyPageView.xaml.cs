@@ -115,7 +115,17 @@ public partial class MyPageView : UserControl
                 else OwnBar.Visibility = Visibility.Collapsed;
             }
             if (Number(data, "orgRemaining") is long remaining)
-                Meter(OrgValue, OrgBar, OrgCaption, remaining, Number(data, "orgAllocated"));
+            {
+                OrgKind.Text = "소속 기관 공용 · 쿠폰 포함";
+                var allocated = Number(data, "orgAllocated");
+                if (Number(data, "orgUsed") is long orgUsed && allocated is > 0)
+                {
+                    OrgValue.Text = $"{Count(remaining)} / {Count(allocated.Value)}";
+                    OrgBar.Value = Math.Clamp((double)(allocated.Value - orgUsed) / allocated.Value * 100, 0, 100);
+                    OrgCaption.Text = $"{OrgBar.Value:0}% 남음";
+                }
+                else Meter(OrgValue, OrgBar, OrgCaption, remaining, allocated);
+            }
             else { OrgValue.Text = "소속 기관 없음"; OrgBar.Visibility = OrgCaption.Visibility = Visibility.Collapsed; }
         }
         catch (OperationCanceledException) { }

@@ -705,6 +705,22 @@ public partial class MainWindow : Window
                             throw new InvalidOperationException("실패한 쪽은 서버에 저장되지 않았습니다: " + failures);
                         result = await jobs.RetryFailedAsync(snapshot, result);
                     }
+                    owner.ForeignSaveNoticeAccount = null;
+                }
+                catch (SemojumApiException ex) when (ex.Status == System.Net.HttpStatusCode.Forbidden && ex.Code == "COMMON4003")
+                {
+                    saveEvent.Failure(ex);
+                    owner.IsDirty = owner.ChangeVersion != version;
+                    owner.Status = (owner.IsDirty
+                        ? "저장 완료 · 저장 중 편집한 내용은 한 번 더 저장해 주세요."
+                        : "다른 기관의 작업이라 서버에 저장할 수 없습니다 — 이 컴퓨터의 파일에만 저장됩니다") + " · " + path;
+                    var currentAccount = api.Account?.LoginId ?? "";
+                    if (owner.ForeignSaveNoticeAccount != currentAccount)
+                    {
+                        owner.ForeignSaveNoticeAccount = currentAccount;
+                        FileNotices.ForeignServerSaveRejected(ex.Message).ChooseFor(this);
+                    }
+                    return !owner.IsDirty;
                 }
                 catch (Exception ex)
                 {

@@ -17,6 +17,7 @@ internal abstract class InstitutionFormDialog : CompactDialog
     protected InstitutionFormDialog(string title, double width, double height, string closeIcon) : base(title, width, height, popover: true)
     {
         if (Content is Border frame) { frame.Background = Ink("#F3F3F3"); frame.BorderBrush = Ink("#EAEAEA"); frame.CornerRadius = new(8); }
+        Status.Margin = new(24, 0, 24, 12);
         WindowChrome.GetWindowChrome(this).CaptionHeight = 56;
         var header = new DockPanel { Height = 56, Margin = new(24, 0, 16, 0) };
         var close = new Button { Width = 28, Height = 28, MinWidth = 0, MinHeight = 0, Margin = new(0), Padding = new(0),
