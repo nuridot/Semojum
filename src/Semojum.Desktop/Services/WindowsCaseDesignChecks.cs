@@ -85,6 +85,7 @@ internal static class WindowsCaseDesignChecks
             () => FileNotices.RetryFailed("잠시 뒤 다시 시도하십시오."),
             FileNotices.MissingDrafts,
             () => FileNotices.ServerSaveFailed("fixture"),
+            () => FileNotices.ForeignServerSaveRejected("다른 기관의 작업입니다."),
             () => FileNotices.PartialServerSave(6, 4, "2 · 5"),
             () => FileNotices.LoginRejected(new(System.Net.HttpStatusCode.Unauthorized, "AUTH4006", "잠겼습니다."))
         })

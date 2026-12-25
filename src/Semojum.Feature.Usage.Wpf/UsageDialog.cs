@@ -67,8 +67,12 @@ public sealed class UsageDialog : CompactDialog
         var summaryPanel = new StackPanel { Margin = new(15, 11, 15, 0) };
         summaryPanel.Children.Add(new TextBlock { Text = personal ? "내 크레딧" : "기관 크레딧", Foreground = (Brush)FindResource("Muted") });
         var summaryRow = new DockPanel { Height = 50 }; summaryPanel.Children.Add(summaryRow);
-        var summary = new TextBlock { FontSize = 28, FontWeight = FontWeights.SemiBold, MinWidth = 110, VerticalAlignment = VerticalAlignment.Top }; summaryRow.Children.Add(summary);
+        var summary = new TextBlock { FontSize = 28, FontWeight = FontWeights.SemiBold, MinWidth = 110, VerticalAlignment = VerticalAlignment.Top };
+        DockPanel.SetDock(summary, Dock.Left); summaryRow.Children.Add(summary);
         System.Windows.Automation.AutomationProperties.SetAutomationId(summary, "OrganizationCreditBalance");
+        var couponNote = new TextBlock { Text = "쿠폰 포함", FontSize = 12, Foreground = (Brush)FindResource("Muted"), Margin = new(8, 0, 0, 14), VerticalAlignment = VerticalAlignment.Bottom, TextTrimming = TextTrimming.CharacterEllipsis, Visibility = Visibility.Collapsed };
+        System.Windows.Automation.AutomationProperties.SetAutomationId(couponNote, "OrganizationCouponHint");
+        summaryRow.Children.Add(couponNote);
         var orgBar = new ProgressBar { Minimum = 0, Maximum = 100, Height = 8, Template = UsageProgressTemplate() }; System.Windows.Automation.AutomationProperties.SetName(orgBar, "기관 크레딧 사용률"); summaryPanel.Children.Add(orgBar);
         var orgLine = new DockPanel { Margin = new(0, 4, 0, 0) }; summaryPanel.Children.Add(orgLine);
         var orgPercentText = new TextBlock { Foreground = (Brush)FindResource("Muted") }; DockPanel.SetDock(orgPercentText, Dock.Right); orgLine.Children.Add(orgPercentText);
@@ -427,7 +431,9 @@ public sealed class UsageDialog : CompactDialog
         {
             summary.Text = Number(data, "orgRemaining");
             usedTotal.Text = Number(data, "myCredits");
-            summary.ToolTip = "기관에 남은 크레딧입니다. 문서 유형과 처리 방식에 따라 한 쪽당 차감량이 달라집니다.";
+            var hasOrgRemaining = !personal && data.TryGetProperty("orgRemaining", out var remField) && remField.ValueKind == JsonValueKind.Number;
+            couponNote.Visibility = hasOrgRemaining ? Visibility.Visible : Visibility.Collapsed;
+            summary.ToolTip = "기관에 남은 크레딧(계약 잔여 + 쿠폰 잔량)입니다. 아래 막대는 계약 할당량 기준이며, 문서 유형과 처리 방식에 따라 한 쪽당 차감량이 달라집니다.";
             var (personalPercent, orgPercent, orgUsed) = UsagePercentages(data);
             usedBar.Visibility = personalPercent is null ? Visibility.Collapsed : Visibility.Visible; usedBar.Value = personalPercent ?? 0;
             orgBar.Visibility = orgPercent is null ? Visibility.Collapsed : Visibility.Visible; orgBar.Value = orgPercent ?? 0;
@@ -637,12 +643,17 @@ public sealed class UsageDialog : CompactDialog
     internal static (double? Personal, double? Organization, decimal? OrganizationUsed) UsagePercentages(JsonElement data)
     {
         static decimal? Read(JsonElement element, string key) => element.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.Number && field.TryGetDecimal(out var n) && n >= 0 ? n : null;
-        var allocated = Read(data, "orgAllocated"); var remaining = Read(data, "orgRemaining"); var used = Read(data, "myCredits");
+        var allocated = Read(data, "orgAllocated"); var contractUsed = Read(data, "orgUsed"); var remaining = Read(data, "orgRemaining"); var used = Read(data, "myCredits");
         if (allocated is not { } total || total <= 0) return (null, null, null);
         double? personal = null; double? organization = null; decimal? organizationUsed = null;
         // /api/users/usage sends no percentage: the personal bar is the month's myCredits ÷ the institution allocation.
         if (used is { } myUsed && myUsed <= total) personal = (double)(myUsed / total * 100);
-        if (remaining is { } rest && rest <= total)
+        if (contractUsed is { } explicitUsed)
+        {
+            if (explicitUsed <= total)
+            { organizationUsed = explicitUsed; organization = (double)(explicitUsed / total * 100); }
+        }
+        else if (remaining is { } rest && rest <= total)
         { organizationUsed = total - rest; organization = (double)(organizationUsed.Value / total * 100); }
         return (personal, organization, organizationUsed);
     }

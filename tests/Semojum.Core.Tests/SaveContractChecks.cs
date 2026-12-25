@@ -17,6 +17,7 @@ internal static class SaveContractChecks
         yield return ("SMJ v3 migrates stable IDs and legacy memos without changing authors", Legacy);
         yield return ("Save sends clientMemoId for new memos and applies memoIds and previousMemoId mappings from pageResults", MemoIds);
         yield return ("Retry and resume parse re-queued pages and reject malformed page lists", Restart);
+        yield return ("V3.1 institution supply prices, email-free account PUT, ORG4091 unlock error and non-persisted foreign save flag work end to end", V31HandoffContracts);
     }
     private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
     { protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => send(request); }
@@ -200,6 +201,66 @@ internal static class SaveContractChecks
             Equal(id, loaded.Blocks[0].ClientId); True(loaded.Blocks[0].Memos[0].Resolved);
         }
         finally { File.Delete(path); }
+    }
+    private static async Task V31HandoffContracts()
+    {
+        var model = Document();
+        model.ForeignSaveNoticeAccount = "me";
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".smj");
+        try
+        {
+            await SmjFile.SaveAsync(path, SmjFile.Snapshot(model));
+            var reopened = await SmjFile.LoadAsync(path);
+            True(reopened.ForeignSaveNoticeAccount is null);
+        }
+        finally { File.Delete(path); }
+
+        string? putBody = null;
+        const string org4091 = "기관의 이용계약이 끝나 계정을 풀 수 없습니다. 새 계약이 유효해지면 계정이 다시 열립니다.";
+        using var http = new HttpClient(new Handler(async request =>
+        {
+            var route = request.RequestUri!.AbsolutePath;
+            if (route == "/api/auth/login") return Ok(new { accessToken = "test", refreshToken = "refresh", role = "ROLE_ORG_ADMIN", loginId = "admin1" });
+            if (route == "/api/org/credit-estimate") return Ok(new { credits = 300000L, unitPriceKrw = 2.6m, amountKrw = 780000L, supplyAmountKrw = 709090L, vatAmountKrw = 70910L });
+            if (route == "/api/org/orders") return Ok(new { receiptEmail = "bill@org.kr", items = new[] { new { id = "3f56ae22-d121-48b1-a804-a3b48e3d3b82", orderDate = "2026-12-12", description = "크레딧 추가", amountKrw = 780000L, supplyAmountKrw = 709090L, vatAmountKrw = 70910L, creditAmount = (long?)300000L, paidAt = (string?)null, invoiceStatus = "PENDING", receiptFileName = (string?)null } } });
+            if (route == "/api/org/accounts/worker1" && request.Method == HttpMethod.Put)
+            {
+                putBody = await request.Content!.ReadAsStringAsync();
+                return Ok(new { });
+            }
+            if (route == "/api/org/accounts/worker1/lock" && request.Method == HttpMethod.Patch)
+            {
+                return new HttpResponseMessage(HttpStatusCode.Conflict)
+                { Content = new StringContent(JsonSerializer.Serialize(new { isSuccess = false, code = "ORG4091", message = org4091 }), Encoding.UTF8, "application/json") };
+            }
+            throw new InvalidOperationException("Unexpected route " + route);
+        }));
+        var api = new SemojumApiClient(http);
+        await api.LoginAsync("admin1", "pw");
+        var client = new Semojum.Feature.Institution.InstitutionClient(api);
+        var estimate = await client.CreditEstimateAsync(300000);
+        Equal(709090L, estimate.DisplaySupplyAmountKrw);
+        Equal(70910L, estimate.VatAmountKrw);
+        var orders = await client.OrdersAsync();
+        Equal("709,090원 (부가세 별도)", orders.Items[0].SupplyAmountLabel);
+        await client.UpdateAccountAsync("worker1", "수학 담당", 2000);
+        using (var parsed = JsonDocument.Parse(putBody!))
+        {
+            Equal("수학 담당", parsed.RootElement.GetProperty("alias").GetString());
+            Equal(2000L, parsed.RootElement.GetProperty("creditLimit").GetInt64());
+            True(!parsed.RootElement.TryGetProperty("email", out _));
+        }
+        try
+        {
+            await client.SetLockAsync("worker1", false);
+            throw new Exception("Expected ORG4091 exception");
+        }
+        catch (SemojumApiException ex)
+        {
+            Equal(HttpStatusCode.Conflict, ex.Status);
+            Equal("ORG4091", ex.Code);
+            Equal(org4091, ex.Message);
+        }
     }
     private static void True(bool condition) { if (!condition) throw new Exception("Expected true"); }
     private static void Equal<T>(T expected, T actual) { if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new Exception($"Expected {expected}, got {actual}"); }

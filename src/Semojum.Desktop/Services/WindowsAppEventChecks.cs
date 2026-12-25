@@ -29,6 +29,8 @@ internal static class WindowsAppEventChecks
             "/api/auth/login" => Ok(new { accessToken = "test", refreshToken = "refresh", role = "ROLE_USER" }),
             "/api/events/config" => Ok(new { enabled = true, collection_context_id = context, enabled_event_names = AppEvents.Names }),
             "/api/jobs/job-1/save" => Ok(new { savedPages = 1, failedPages = Array.Empty<int>(), savedAt = "2026-11-19T12:00:00", jobId = "job-1" }),
+            "/api/jobs/foreign-job/save" => new HttpResponseMessage(HttpStatusCode.Forbidden)
+                { Content = new StringContent("""{"isSuccess":false,"code":"COMMON4003","message":"권한이 없습니다.","result":null}""", Encoding.UTF8, "application/json") },
             _ => throw new InvalidOperationException("Unexpected event fixture API: " + r.RequestUri.AbsolutePath)
         }));
         var api = new SemojumApiClient(http); await api.LoginAsync("owner", "test");
@@ -67,6 +69,38 @@ internal static class WindowsAppEventChecks
                 && File.Exists(Path.Combine(folder, "export.txt")), "Export success is recorded after the output file exists");
             var serialized = JsonSerializer.Serialize(store.Queue.Events, new JsonSerializerOptions(AppEvents.Json) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
             check(!serialized.Contains("가나다") && !serialized.Contains("⠁") && !serialized.Contains("document.smj") && !serialized.Contains("export.txt"), "Event payloads contain neither document text nor file names");
+
+            var foreignModel = new DocumentSession { JobId = "foreign-job", OwnerLoginId = "other-org-user", IsTextJob = false };
+            foreignModel.Add(new EditorBlock { Id = 1, Page = 1, ServerId = "foreign-1", Source = "타 기관 원문", Braille = "⠁⠃" });
+            foreignModel.PageStatuses[1] = "COMPLETED";
+            var foreignPath = Path.Combine(folder, "foreign.smj");
+            await SmjFile.SaveAsync(foreignPath, SmjFile.Snapshot(foreignModel));
+            await window.OpenAsync(foreignPath);
+            var foreignNotices = 0;
+            var dismissForeign = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
+            dismissForeign.Tick += (_, _) =>
+            {
+                if (System.Windows.Application.Current.Windows.OfType<Semojum.Desktop.Dialogs.NoticeDialog>()
+                    .FirstOrDefault(n => n.Owner == window && n.IsVisible && n.MessageText.Contains("다른 기관의 작업")) is { } notice)
+                {
+                    foreignNotices++;
+                    notice.ActionButtons[0].RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                }
+            };
+            dismissForeign.Start();
+            try
+            {
+                window.Session.Blocks[0].Source = "첫 로컬 수정";
+                await window.ExecuteAsync("save");
+                check(foreignNotices == 1 && !window.Session.IsDirty && window.Session.Status.Contains("다른 기관의 작업이라 서버에 저장할 수 없습니다"),
+                    "A 403 COMMON4003 foreign SMJ save writes locally, clears IsDirty and explains why server save was skipped");
+                window.Session.Blocks[0].Source = "두 번째 로컬 수정";
+                await window.ExecuteAsync("save");
+                var reloadedForeign = await SmjFile.LoadAsync(foreignPath);
+                check(foreignNotices == 1 && !window.Session.IsDirty && reloadedForeign.Blocks[0].Source == "두 번째 로컬 수정",
+                    "Subsequent saves of the same foreign SMJ persist locally without repeating the 403 COMMON4003 modal");
+            }
+            finally { dismissForeign.Stop(); }
         }
         finally { window.PrepareSmokeShutdown(); window.Close(); await window.ReleaseResourcesAsync(); }
 

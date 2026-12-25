@@ -23,8 +23,10 @@ internal static class WindowsUsageFeedbackChecks
         check(Ratios("{\"myCredits\":10,\"orgAllocated\":null,\"orgUsed\":null,\"orgRemaining\":null}") == (null, null, null)
             && Ratios("{\"myCredits\":0,\"orgAllocated\":0,\"orgUsed\":0,\"orgRemaining\":0}") == (null, null, null),
             "No allocation or zero denominator never invents a usage percentage");
-        var inconsistent = Ratios("{\"myCredits\":120,\"orgAllocated\":100,\"orgUsed\":0,\"orgRemaining\":120}");
+        var inconsistent = Ratios("{\"myCredits\":120,\"orgAllocated\":100,\"orgUsed\":120,\"orgRemaining\":120}");
         check(inconsistent.Personal is null && inconsistent.Organization is null, "Contradictory personal and institution usage values do not produce bars");
+        var withCoupon = Ratios("{\"myCredits\":20,\"orgAllocated\":100,\"orgUsed\":20,\"orgRemaining\":120}");
+        check(withCoupon is { Personal: 20, Organization: 20, OrganizationUsed: 20 }, "Coupon balance lifting orgRemaining above orgAllocated keeps the contract orgUsed ÷ orgAllocated bar");
         var zero = Ratios("{\"myCredits\":0,\"orgAllocated\":100,\"orgUsed\":0,\"orgRemaining\":100}");
         check(zero is { Personal: 0, Organization: 0, OrganizationUsed: 0 }, "Verified zero usage is shown as zero rather than missing data");
 

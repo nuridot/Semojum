@@ -208,6 +208,15 @@ internal static class WindowsRibbonWorkflowChecks
                 Children<TextBox>(dialog).Single(t => t.ToolTip is string).Text = "3, 5";
                 Children<RadioButton>(dialog).Single(r => AutomationProperties.GetName(r) == "중급").IsChecked = true;
                 var submit = Children<Button>(dialog).Single(b => Equals(b.Content, "재변환"));
+                var submitPos = submit.TranslatePoint(new Point(), dialog);
+                string[] forbiddenLabels = ["MinerU", "Haiku", "Sonnet", "Opus", "쪽 유형", "크레딧", "쪽당 추가"];
+                var texts = Children<TextBlock>(dialog).Where(t => t.IsVisible).ToArray();
+                check(Math.Abs(dialog.Width - 600) <= 1 && Math.Abs(dialog.Height - 514) <= 1
+                    && Math.Abs(submitPos.X - 487) <= 1 && Math.Abs(submitPos.Y - 465) <= 1
+                    && Math.Abs(submit.ActualWidth - 88) <= 1 && Math.Abs(submit.ActualHeight - 32) <= 1
+                    && texts.Any(t => t.Text == PageReconversionDialog.CreditDeductionNotice)
+                    && texts.Where(t => t.Text != PageReconversionDialog.CreditDeductionNotice).All(t => !forbiddenLabels.Any(l => t.Text.Contains(l, StringComparison.Ordinal))),
+                    "Reconversion dialog displays the credit deduction notice without per-model credit numbers and keeps the Figma button coordinates");
                 Answer(1);
                 submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 check(dialog.Selection is null && dialog.IsVisible, "Canceling the overwrite returns to reconversion without creating a job");

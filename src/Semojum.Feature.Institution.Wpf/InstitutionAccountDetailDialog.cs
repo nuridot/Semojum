@@ -14,18 +14,17 @@ internal sealed class InstitutionAccountDetailDialog : InstitutionFormDialog
     internal Button RecentJobs { get; }
     internal DataGrid Jobs { get; }
     internal TextBox AliasBox { get; } = Entry("별칭", 50);
-    internal TextBox EmailBox { get; } = Entry("메일", 100);
     internal TextBox LimitBox { get; } = Entry("크레딧 한도", 25);
 
     internal InstitutionAccountDetailDialog(InstitutionAccount account, InstitutionAccountJobs jobs, Func<bool, Task> setLocked,
-        Func<string?, string?, long?, Task> save)
-        : base(account.LoginId, 560, 462, "institution-account-detail-close.svg")
+        Func<string?, long?, Task> save)
+        : base(account.LoginId, 560, 418, "institution-account-detail-close.svg")
     {
         var fields = Card();
-        AliasBox.Text = account.Alias ?? ""; EmailBox.Text = account.Email ?? "";
+        AliasBox.Text = account.Alias ?? "";
         LimitBox.Text = account.CreditLimit?.ToString("N0", CultureInfo.CurrentCulture) ?? "";
         LimitBox.ToolTip = "비워 두면 제한 없음, 0은 크레딧 사용 불가";
-        Field(fields, "별칭", AliasBox); Field(fields, "메일", EmailBox); Field(fields, "크레딧 한도", Quantity(LimitBox, 0, long.MaxValue));
+        Field(fields, "별칭", AliasBox); Field(fields, "크레딧 한도", Quantity(LimitBox, 0, long.MaxValue));
         // Extended account responses always include this month's usage, even when the address and limit are null.
         var canEdit = account.MonthUsedCredits.HasValue;
         fields.IsEnabled = canEdit;
@@ -75,8 +74,6 @@ internal sealed class InstitutionAccountDetailDialog : InstitutionFormDialog
         Dismiss("닫기");
         SaveButton = FooterAction("저장", () => RunAsync(async () =>
         {
-            var email = EmailBox.Text.Trim();
-            if (email.Length > 0 && !InstitutionClient.IsReceiptEmail(email)) throw new ArgumentException("올바른 이메일을 입력해 주세요.");
             long? limit = null;
             if (!string.IsNullOrWhiteSpace(LimitBox.Text))
             {
@@ -85,7 +82,7 @@ internal sealed class InstitutionAccountDetailDialog : InstitutionFormDialog
                 limit = amount;
             }
             var alias = AliasBox.Text.Trim();
-            await save(alias.Length == 0 ? null : alias, email.Length == 0 ? null : email, limit); DialogResult = true;
+            await save(alias.Length == 0 ? null : alias, limit); DialogResult = true;
         }), true);
         SaveButton.IsEnabled = canEdit;
         if (!canEdit) { SaveButton.ToolTip = "이 서버에서 전체 계정 정보를 받을 수 없어 저장할 수 없습니다."; ToolTipService.SetShowOnDisabled(SaveButton, true); }

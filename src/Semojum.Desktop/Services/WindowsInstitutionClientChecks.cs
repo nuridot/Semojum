@@ -27,7 +27,7 @@ internal static class WindowsInstitutionClientChecks
             "Institution account detail escapes the login ID, composes decomposed Korean file names and retains actual per-job counts and dates");
         var orders = await client.OrdersAsync(); var receipt = await client.ReceiptAsync(Guid.Parse("3f56ae22-d121-48b1-a804-a3b48e3d3b82"));
         var notices = await client.NoticesAsync(); var requests = await client.RequestsAsync();
-        check(orders.Items.Single() is { AmountKrw: 1200, CreditAmount: null, ReceiptFileName: "receipt.pdf" }
+        check(orders.Items.Single() is { AmountKrw: 1200, SupplyAmountKrw: 1090, VatAmountKrw: 110, CreditAmount: null, ReceiptFileName: "receipt.pdf" }
             && receipt.Url.StartsWith("https://", StringComparison.Ordinal) && notices.Single().Scope == "ORG" && requests.Single().Status == "OPEN",
             "Institution orders, receipts, notices and request status use server data");
         check(orders.Items.Single() is { RequestedBy: "kblib00", RequestedByRole: "ROLE_ORG_ADMIN", RequestedAt: "2026-06-02T02:20:00Z", QuoteFileName: "견적서.pdf" }
@@ -37,8 +37,8 @@ internal static class WindowsInstitutionClientChecks
         check(quote.Url.StartsWith("https://", StringComparison.Ordinal) && fixture.LastUri == "/api/org/orders/3f56ae22-d121-48b1-a804-a3b48e3d3b82/quote",
             "견적서 내려받기 asks GET /api/org/orders/{orderId}/quote for its presigned URL");
         var estimate = await client.CreditEstimateAsync(3000);
-        check(estimate is { Credits: 3000, UnitPriceKrw: 2.6m, AmountKrw: 7800 } && fixture.LastUri == "/api/org/credit-estimate?credits=3000",
-            "The credit estimate is the server's VAT-inclusive amount from GET /api/org/credit-estimate?credits=N");
+        check(estimate is { Credits: 3000, UnitPriceKrw: 2.6m, AmountKrw: 7800, SupplyAmountKrw: 7090, VatAmountKrw: 710 } && fixture.LastUri == "/api/org/credit-estimate?credits=3000",
+            "The credit estimate carries supplyAmountKrw and vatAmountKrw from GET /api/org/credit-estimate?credits=N");
         foreach (var price in new[] { 1.5m, 1.2m })
         {
             fixture.UnitPrice = price;
@@ -90,20 +90,20 @@ internal static class WindowsInstitutionClientChecks
         foreach (var bad in new InstitutionRequestDetails[] { new(AccountAlias: new string('가', 51)), new(RecipientEmail: "reader@"), new(CreditScope: "LIMITED") })
             try { await client.CreateRequestAsync("ACCOUNT_ISSUE", null, bad); check(false, "Out-of-range account request fields must be rejected"); } catch (ArgumentException) { }
         check(fixture.Writes == before, "Out-of-range request fields are rejected before any write");
-        await client.UpdateAccountAsync("kblib02", " 수학 담당 ", "math@kblib.or.kr", 2000);
+        await client.UpdateAccountAsync("kblib02", " 수학 담당 ", 2000);
         using (var putBody = JsonDocument.Parse(fixture.LastBody!))
             check(fixture.LastMethod == HttpMethod.Put && fixture.LastUri == "/api/org/accounts/kblib02" && putBody.RootElement.GetProperty("alias").GetString() == "수학 담당"
-                && putBody.RootElement.GetProperty("email").GetString() == "math@kblib.or.kr" && putBody.RootElement.GetProperty("creditLimit").GetInt64() == 2000,
-                "The account save sends PUT /api/org/accounts/{loginId} with alias, email and creditLimit");
-        await client.UpdateAccountAsync("kblib02", " ", null, null);
+                && !putBody.RootElement.TryGetProperty("email", out _) && putBody.RootElement.GetProperty("creditLimit").GetInt64() == 2000,
+                "The account save sends PUT /api/org/accounts/{loginId} with alias and creditLimit without email");
+        await client.UpdateAccountAsync("kblib02", " ", null);
         using (var clearedBody = JsonDocument.Parse(fixture.LastBody!))
-            check(clearedBody.RootElement.GetProperty("alias").ValueKind == JsonValueKind.Null && clearedBody.RootElement.GetProperty("email").ValueKind == JsonValueKind.Null
+            check(clearedBody.RootElement.GetProperty("alias").ValueKind == JsonValueKind.Null && !clearedBody.RootElement.TryGetProperty("email", out _)
                 && clearedBody.RootElement.GetProperty("creditLimit").ValueKind == JsonValueKind.Null,
-                "The whole-account PUT sends cleared fields as null, so a null limit means 제한 없음");
+                "The whole-account PUT sends cleared fields as null without email, so a null limit means 제한 없음");
         before = fixture.Writes;
-        foreach (var (alias, email, limit) in new (string?, string?, long?)[] { (new string('가', 51), null, null), (null, "math@", null), (null, null, -1) })
-            try { await client.UpdateAccountAsync("kblib02", alias, email, limit); check(false, "Invalid account fields must be rejected"); } catch (ArgumentException) { }
-        check(fixture.Writes == before, "An over-long alias, a malformed email or a negative limit is rejected before the PUT");
+        foreach (var (alias, limit) in new (string?, long?)[] { (new string('가', 51), null), (null, -1) })
+            try { await client.UpdateAccountAsync("kblib02", alias, limit); check(false, "Invalid account fields must be rejected"); } catch (ArgumentException) { }
+        check(fixture.Writes == before, "An over-long alias or a negative limit is rejected before the PUT");
         await client.SetReceiptEmailAsync(" account@kblib.or.kr ");
         using (var receiptBody = JsonDocument.Parse(fixture.LastBody!))
             check(fixture.LastMethod == HttpMethod.Patch && fixture.LastUri == "/api/org/receipt-email" && receiptBody.RootElement.GetProperty("email").GetString() == "account@kblib.or.kr",
@@ -193,9 +193,9 @@ internal static class WindowsInstitutionClientChecks
                 "/api/org/billing/invoices" => new[] { new { invoiceNo = "I-1", status = "ISSUED", totalAmount = 13000, outstandingAmount = 3000 } },
                 "/api/org/billing/documents" => new[] { new { id = "3f56ae22-d121-48b1-a804-a3b48e3d3b82", documentNo = "D-1", docType = "INVOICE", invoiceNo = "I-1" } },
                 "/api/org/billing/documents/3f56ae22-d121-48b1-a804-a3b48e3d3b82/download" => new { fileName = "invoice.pdf", url = "https://storage.invalid/invoice" },
-                "/api/org/credit-estimate" when long.TryParse(request.RequestUri.Query.Split('=').Last(), out var credits) => new { credits = WrongEstimate ? credits + 1 : credits, unitPriceKrw = UnitPrice, amountKrw = (long)(credits * UnitPrice) },
+                "/api/org/credit-estimate" when long.TryParse(request.RequestUri.Query.Split('=').Last(), out var credits) => new { credits = WrongEstimate ? credits + 1 : credits, unitPriceKrw = UnitPrice, amountKrw = (long)(credits * UnitPrice), supplyAmountKrw = (long)(credits * UnitPrice) * 10 / 11, vatAmountKrw = (long)(credits * UnitPrice) - ((long)(credits * UnitPrice) * 10 / 11) },
                 var p when p.EndsWith("/jobs", StringComparison.Ordinal) => new { loginId = "a b", alias = (string?)null, from = "2026-10-01", to = "2026-10-30", items = new[] { new { jobId = "job-1", fileName = "국어.pdf".Normalize(NormalizationForm.FormD), mode = "a", status = "COMPLETED", totalPages = 3, donePages = (int?)null, failedPages = 1, credits = 4, startedAt = "2026-10-01T00:00:00", finishedAt = (string?)null } }, totalPages = 3, totalCredits = 4 },
-                "/api/org/orders" => new { receiptEmail = (string?)null, items = new[] { new { id = "3f56ae22-d121-48b1-a804-a3b48e3d3b82", orderDate = "2026-10-01", description = "충전", amountKrw = 1200, creditAmount = (long?)null, paidAt = (string?)null, invoiceStatus = "ISSUED", receiptFileName = "receipt.pdf",
+                "/api/org/orders" => new { receiptEmail = (string?)null, items = new[] { new { id = "3f56ae22-d121-48b1-a804-a3b48e3d3b82", orderDate = "2026-10-01", description = "충전", amountKrw = 1200, supplyAmountKrw = 1090, vatAmountKrw = 110, creditAmount = (long?)null, paidAt = (string?)null, invoiceStatus = "ISSUED", receiptFileName = "receipt.pdf",
                     requestedBy = "kblib00", requestedByRole = "ROLE_ORG_ADMIN", requestedAt = "2026-06-02T02:20:00Z", quoteFileName = "견적서.pdf".Normalize(NormalizationForm.FormD) } } },
                 var p when p.EndsWith("/receipt", StringComparison.Ordinal) || p.EndsWith("/quote", StringComparison.Ordinal) => new { fileName = "receipt.pdf", url = BadReceipt ? "http://untrusted.invalid/receipt" : "https://storage.invalid/receipt" },
                 "/api/org/notices" => new[] { new { id = "3f56ae22-d121-48b1-a804-a3b48e3d3b82", scope = "ORG", title = "공지", body = "내용", startsOn = (string?)null, endsOn = (string?)null, createdAt = "2026-10-01T00:00:00Z", category = "RELEASE" } },

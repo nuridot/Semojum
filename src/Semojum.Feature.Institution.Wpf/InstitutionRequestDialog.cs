@@ -14,7 +14,7 @@ internal sealed class InstitutionRequestDialog : InstitutionFormDialog
     internal IReadOnlyList<RadioButton> ChoicesShown { get; }
     internal Button Submit { get; }
     internal TextBlock EstimateAmount { get; } = Value("—");
-    internal TextBlock EstimateNote { get; } = Value("(부가세 포함)");
+    internal TextBlock EstimateNote { get; } = Value("(부가세 별도)");
     internal static readonly TimeSpan EstimateDelay = TimeSpan.FromMilliseconds(300);
     private readonly Func<long, CancellationToken, Task<InstitutionCreditEstimate>>? estimate;
     private CancellationTokenSource? estimateRun;
@@ -87,7 +87,7 @@ internal sealed class InstitutionRequestDialog : InstitutionFormDialog
         {
             await Task.Delay(EstimateDelay, run.Token);
             var value = await estimate(credits, run.Token);
-            if (!run.IsCancellationRequested && value.Credits == credits && value.AmountKrw >= 0) ShowEstimate(value);
+            if (!run.IsCancellationRequested && value.Credits == credits && value.DisplaySupplyAmountKrw >= 0) ShowEstimate(value);
         }
         catch (OperationCanceledException) when (run.IsCancellationRequested) { }
         catch (Exception) { if (!run.IsCancellationRequested) ShowEstimate(null); }
@@ -95,8 +95,9 @@ internal sealed class InstitutionRequestDialog : InstitutionFormDialog
     }
     private void ShowEstimate(InstitutionCreditEstimate? quote)
     {
-        EstimateAmount.Text = quote is null ? "—" : $"{quote.AmountKrw:N0}원";
+        EstimateAmount.Text = quote is null ? "—" : $"{quote.DisplaySupplyAmountKrw:N0}원";
         EstimateAmount.ToolTip = quote is null ? null : $"크레딧당 {quote.UnitPriceKrw:0.####}원";
+        EstimateNote.ToolTip = quote?.VatAmountKrw is { } vat ? $"부가세 {vat:N0}원 · 합계 {quote.AmountKrw:N0}원" : null;
         EstimateNote.Visibility = quote is null ? Visibility.Collapsed : Visibility.Visible;
     }
 }

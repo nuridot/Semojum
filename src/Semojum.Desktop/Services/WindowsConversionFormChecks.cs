@@ -62,9 +62,10 @@ internal static class WindowsConversionFormChecks
             var range = Children(reconvert).OfType<TextBox>().Single();
             CheckBounds(reconvert, range, 275, 97, 200, 32, "range");
             CheckBounds(reconvert, Radio(reconvert, "고급"), 41, 317, 518, 40, "selected level");
-            CheckBounds(reconvert, Button(reconvert, "재변환"), 487, 437, 88, 32, "reconvert");
-            check(Has(reconvert, "지금 설정") && Children(reconvert).OfType<TextBlock>().Count(t => t.Text == "기본") == 2 && LevelsOnly(reconvert),
-                "The current document tier remains basic when another tier is selected for the pages");
+            CheckBounds(reconvert, Button(reconvert, "재변환"), 487, 465, 88, 32, "reconvert");
+            check(Has(reconvert, "지금 설정") && Has(reconvert, PageReconversionDialog.CreditDeductionNotice)
+                && Children(reconvert).OfType<TextBlock>().Count(t => t.Text == "기본") == 2 && LevelsOnly(reconvert),
+                "The current document tier remains basic when another tier is selected for the pages, and the reconversion credit notice is shown without per-model credit numbers");
         }
         finally { reconvert.Close(); }
 
@@ -104,7 +105,9 @@ internal static class WindowsConversionFormChecks
     private static bool LevelsOnly(Window window)
     {
         string[] oldLabels = ["MinerU", "Haiku", "Sonnet", "Opus", "쪽 유형", "크레딧", "쪽당 추가"];
-        return Children(window).OfType<TextBlock>().All(t => !oldLabels.Any(label => t.Text.Contains(label)));
+        return Children(window).OfType<TextBlock>()
+            .Where(t => !(window is PageReconversionDialog && t.Text == PageReconversionDialog.CreditDeductionNotice))
+            .All(t => !oldLabels.Any(label => t.Text.Contains(label)));
     }
     private static Button Button(Window w, string label) => Children(w).OfType<Button>().Single(b => Equals(b.Content, label));
     private static bool Has(Window w, string text) => Children(w).OfType<TextBlock>().Any(t => t.Text == text);

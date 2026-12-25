@@ -124,7 +124,7 @@ public sealed partial class InstitutionWindow : CompactDialog
         var accountTools = new StackPanel { Orientation = Orientation.Horizontal };
         PendingRequests.Margin = new(0, 0, 8, 0); accountTools.Children.Add(PendingRequests); accountTools.Children.Add(AccountRequest);
         var accountsCard = DashboardCard("소속 계정", accountTools, false, Accounts); accountsCard.Margin = new(0, 0, 0, 16); content.Children.Add(accountsCard);
-        Orders = Table(("일자", "OrderDate"), ("내용", "Description"), ("금액", "AmountKrw"), ("계산서", "InvoiceStatus")); Orders.Columns.Insert(3, StatusColumn("결제", "PaidAt", "payment"));
+        Orders = Table(("일자", "OrderDate"), ("내용", "Description"), ("금액", "SupplyAmountLabel"), ("계산서", "InvoiceStatus")); Orders.Columns.Insert(3, StatusColumn("결제", "PaidAt", "payment"));
         ((DataGridTextColumn)Orders.Columns[^1]).Binding = new Binding("InvoiceStatus") { Converter = new InstitutionStatusTextConverter(), ConverterParameter = "invoice" };
         var receiptCell = new FrameworkElementFactory(typeof(Grid));
         var receiptLink = new FrameworkElementFactory(typeof(Button)); var download = new FrameworkElementFactory(typeof(SharpVectors.Converters.SvgViewbox)); download.SetValue(WidthProperty, 16d); download.SetValue(HeightProperty, 16d); download.SetValue(SharpVectors.Converters.SvgViewbox.SourceProperty, new Uri("pack://application:,,,/Semojum.Feature.Institution.Wpf;component/Assets/Figma/institution-download.svg")); receiptLink.SetValue(ContentTemplateProperty, new DataTemplate { VisualTree = download }); receiptLink.SetValue(ContentProperty, "내려받기"); receiptLink.SetValue(HeightProperty, 28d); receiptLink.SetValue(MinHeightProperty, 0d); receiptLink.SetValue(MinWidthProperty, 0d);
@@ -157,8 +157,8 @@ public sealed partial class InstitutionWindow : CompactDialog
         listRows.Setters.Add(new Setter(MarginProperty, new Thickness(0,8,0,0))); spacedRow.Setters.Add(new Setter(MarginProperty, new Thickness(0))); listRows.Triggers.Add(spacedRow);
         foreach (var list in new[] { Notices, Orders }) { list.RowStyle = listRows; list.AlternationCount = int.MaxValue; list.HeadersVisibility = DataGridHeadersVisibility.None; list.RowHeight = 36; list.MinHeight = 36; }
         Notices.Columns[0].Width = 60; Notices.Columns[1].Width = 78;
-        Orders.Columns[0].Width = 60; Orders.Columns[2].Width = 88; Orders.Columns[3].Width = 65; Orders.Columns[4].Width = 76;
-        ((DataGridTextColumn)Orders.Columns[2]).Binding = new Binding("AmountKrw") { StringFormat = "{0:N0}원" };
+        Orders.Columns[0].Width = 60; Orders.Columns[2].Width = 152; Orders.Columns[3].Width = 65; Orders.Columns[4].Width = 76;
+        ((DataGridTextColumn)Orders.Columns[2]).Binding = new Binding("SupplyAmountLabel");
         ((DataGridTextColumn)Orders.Columns[0]).Binding = new Binding("OrderDate") { Converter = new InstitutionShortDateConverter() };
         ((DataGridTextColumn)Notices.Columns[0]).Binding = new Binding("CreatedAt") { Converter = new InstitutionShortDateConverter() };
         foreach (var link in new[] { Notices.Columns[2], Orders.Columns[1] }.OfType<DataGridTextColumn>())

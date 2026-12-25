@@ -230,10 +230,8 @@ internal static class WindowsInstitutionDesignChecks
                 var detail = window.OwnedWindows.OfType<InstitutionAccountDetailDialog>().Single(w => w.IsVisible);
                 try
                 {
-                    detail.AliasBox.Text = "수학 교정"; detail.EmailBox.Text = "bad-address";
-                    detail.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    check(detail.IsVisible && handler.ProfileWrite is null, "An invalid email keeps the account form open and sends no update");
-                    detail.EmailBox.Text = "proof@example.test"; detail.LimitBox.Text = "0";
+                    check(!Descendants(detail).OfType<TextBlock>().Any(t => t.Text == "메일"), "Institution account detail has no contact email field");
+                    detail.AliasBox.Text = "수학 교정"; detail.LimitBox.Text = "0";
                     detail.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }
                 catch { detail.Close(); throw; }
@@ -241,12 +239,14 @@ internal static class WindowsInstitutionDesignChecks
             table.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
             await edit.Task; await WaitFor(() => !window.Refreshing && handler.ProfileWrite is not null);
             var updated = System.Text.Json.Nodes.JsonNode.Parse(handler.ProfileWrite!)!;
-            check(updated["alias"]?.GetValue<string>() == "수학 교정" && updated["email"]?.GetValue<string>() == "proof@example.test" && updated["creditLimit"]?.GetValue<long>() == 0,
-                "Opening the actual institution account row saves all three profile fields to the worker endpoint and preserves zero as a limit");
+            check(updated["alias"]?.GetValue<string>() == "수학 교정" && !updated.AsObject().ContainsKey("email") && updated["creditLimit"]?.GetValue<long>() == 0,
+                "Opening the actual institution account row saves alias and creditLimit without email and preserves zero as a limit");
 
             // PreviewMouseLeftButtonUp is re-raised from the tunnelling PreviewMouseUp on every element of the route, so the table sees the cell as its source.
             static MouseButtonEventArgs Release() => new(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = Mouse.PreviewMouseUpEvent };
             window.UpdateLayout();
+            check(window.Orders.Columns[2].GetCellContent(window.Orders.Items[0]) is TextBlock { Text: "909원 (부가세 별도)" },
+                "The order list displays the server's supplyAmountKrw with (부가세 별도)");
             check(window.Orders.Columns[0].GetCellContent(window.Orders.Items[0]) is { } orderCell && OpensOrder(() => orderCell.RaiseEvent(Release())),
                 "One click on an order row opens its detail");
             window.Orders.SelectedIndex = 0; window.Orders.Focus();
@@ -319,10 +319,40 @@ internal static class WindowsInstitutionDesignChecks
         check(result == true && attempts == 2 && submitted is { AccountAlias: "국어 담당", RecipientEmail: "reader@example.test", CreditScope: "SHARED", CreditAmount: null, InvoiceType: null } && submittedMessage is null,
             "An account request closes only after its callback succeeds and sends alias, recipient and 기관 할당 공유 (SHARED) as fields instead of message text");
         await CreditEstimateChecks(check);
-        var detail = new InstitutionAccountDetailDialog(new("self", "본인", "ACTIVE", "ROLE_ORG_ADMIN", null, 0, true), new("self", "본인", "2026-01-01", "2026-01-31", [], 0, 0), _ => Task.CompletedTask, (_, _, _) => Task.CompletedTask);
+        var detail = new InstitutionAccountDetailDialog(new("self", "본인", "ACTIVE", "ROLE_ORG_ADMIN", null, 0, true), new("self", "본인", "2026-01-01", "2026-01-31", [], 0, 0), _ => Task.CompletedTask, (_, _) => Task.CompletedTask);
         check(!detail.LockButton.IsEnabled && !detail.SaveButton.IsEnabled, "A legacy profile retains account data and the administrator cannot lock their own account"); detail.Close();
+        var org4091Message = "기관의 이용계약이 끝나 계정을 풀 수 없습니다. 새 계약이 유효해지면 계정이 다시 열립니다.";
+        var unlockRejected = new InstitutionAccountDetailDialog(
+            new("locked_worker", "잠긴 계정", "INACTIVE", "ROLE_USER", null, 0, false, null, 2000, 0, "2026-01-01T00:00:00", "2026-10-01T00:00:00Z"),
+            new("locked_worker", "잠긴 계정", "2026-10-01", "2026-10-31", [], 0, 0),
+            _ => Task.FromException(new SemojumApiException(HttpStatusCode.Conflict, "ORG4091", org4091Message)),
+            (_, _) => Task.CompletedTask);
+        unlockRejected.Show();
+        try
+        {
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); unlockRejected.UpdateLayout();
+            var confirmUnlock = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
+            confirmUnlock.Tick += (_, _) =>
+            {
+                if (Application.Current.Windows.OfType<NoticeDialog>().FirstOrDefault(n => n.Owner == unlockRejected && n.IsVisible) is { } confirm)
+                {
+                    confirmUnlock.Stop();
+                    confirm.ActionButtons[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+            };
+            confirmUnlock.Start();
+            try
+            {
+                unlockRejected.LockButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await WaitFor(() => Descendants(unlockRejected).OfType<TextBlock>().Any(t => t.IsVisible && t.Text == org4091Message));
+            }
+            finally { confirmUnlock.Stop(); }
+            check(unlockRejected.IsVisible && Descendants(unlockRejected).OfType<TextBlock>().Any(t => t.IsVisible && t.Text == org4091Message),
+                "A 409 ORG4091 unlock rejection keeps the account detail open and displays the server message");
+        }
+        finally { unlockRejected.Close(); }
     }
-    /// <summary>F-AC-11: the credit request shows the server's estimate after typing pauses, cancels a superseded request, shows 「—」 on failure and sends its fields.</summary>
+    /// <summary>F-AC-11: the credit request shows the server's supply estimate after typing pauses, cancels a superseded request, shows 「—」 on failure and sends its fields.</summary>
     private static async Task CreditEstimateChecks(Action<bool, string> check)
     {
         var calls = new List<(long Credits, CancellationToken Token)>(); TaskCompletionSource<InstitutionCreditEstimate>? held = null;
@@ -332,7 +362,9 @@ internal static class WindowsInstitutionDesignChecks
             calls.Add((credits, ct));
             if (credits == 4000) return (held = new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
             if (credits == 6000) return Task.FromException<InstitutionCreditEstimate>(new HttpRequestException("fixture failure"));
-            return Task.FromResult(new InstitutionCreditEstimate(credits, 260, credits * 260));
+            var total = credits * 260;
+            var supply = credits switch { 123 => 29072L, 3000 => 709090L, 5000 => 1181818L, _ => total * 10 / 11 };
+            return Task.FromResult(new InstitutionCreditEstimate(credits, 260, total, supply, total - supply));
         }
         var dialog = new InstitutionRequestDialog(false, (message, details) => { sentMessage = message; sent = details; return Task.CompletedTask; }, Estimate);
         async Task Settle() { await dialog.EstimateTask; await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); dialog.UpdateLayout(); }
@@ -343,16 +375,16 @@ internal static class WindowsInstitutionDesignChecks
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); dialog.UpdateLayout();
                 check(dialog.EstimateAmount is { IsVisible: true, Text: "—" } && !dialog.EstimateNote.IsVisible && calls.Count == 0, "An empty credit request shows 「—」 and asks nothing");
                 dialog.First.Text = "1"; dialog.First.Text = "12"; dialog.First.Text = "123"; await Settle();
-                check(calls.Select(c => c.Credits).SequenceEqual([123L]) && dialog.EstimateAmount.Text == "31,980원" && Equals(dialog.EstimateAmount.ToolTip, "크레딧당 260원") && dialog.EstimateNote is { IsVisible: true, Text: "(부가세 포함)" },
-                    "Typing quickly sends one estimate request after the pause and shows the server's amount with 부가세 포함");
+                check(calls.Select(c => c.Credits).SequenceEqual([123L]) && dialog.EstimateAmount.Text == "29,072원" && Equals(dialog.EstimateAmount.ToolTip, "크레딧당 260원") && dialog.EstimateNote is { IsVisible: true, Text: "(부가세 별도)" },
+                    "Typing quickly sends one estimate request after the pause and shows the server's supplyAmountKrw with (부가세 별도)");
                 dialog.First.Text = "3,000"; await Settle();
-                check(calls[^1].Credits == 3000 && dialog.EstimateAmount.Text == "780,000원" && dialog.EstimateAmount.FontWeight == FontWeights.SemiBold && dialog.EstimateAmount.FontSize == 14,
-                    "3,000 credits show the Figma 「780,000원 · 부가세 포함」 from the server response");
+                check(calls[^1].Credits == 3000 && dialog.EstimateAmount.Text == "709,090원" && dialog.EstimateAmount.FontWeight == FontWeights.SemiBold && dialog.EstimateAmount.FontSize == 14,
+                    "3,000 credits show the server's supplyAmountKrw 「709,090원 · (부가세 별도)」 without client VAT recalculation");
                 dialog.First.Text = "4000"; await WaitFor(() => calls.Count == 3 && held is not null);
                 dialog.First.Text = "5000"; await Settle();
-                check(calls[2].Token.IsCancellationRequested && calls[^1].Credits == 5000 && dialog.EstimateAmount.Text == "1,300,000원", "A newer amount cancels the pending estimate and shows only its own answer");
-                held!.SetResult(new(4000, 260, 1)); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); await Task.Delay(50);
-                check(dialog.EstimateAmount.Text == "1,300,000원", "A late answer for a superseded amount is ignored");
+                check(calls[2].Token.IsCancellationRequested && calls[^1].Credits == 5000 && dialog.EstimateAmount.Text == "1,181,818원", "A newer amount cancels the pending estimate and shows only its own answer");
+                held!.SetResult(new(4000, 260, 1, 1, 0)); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); await Task.Delay(50);
+                check(dialog.EstimateAmount.Text == "1,181,818원", "A late answer for a superseded amount is ignored");
                 dialog.First.Text = "6000"; await Settle();
                 check(calls[^1].Credits == 6000 && dialog.EstimateAmount.Text == "—" && !dialog.EstimateNote.IsVisible, "A failed estimate leaves the amount 「—」");
                 var count = calls.Count; dialog.First.Text = "0"; await Settle();
@@ -446,7 +478,7 @@ internal static class WindowsInstitutionDesignChecks
                     + "{\"id\":\"ad769b7f-5e74-40ad-94d3-1cccd1198073\",\"type\":\"ACCOUNT_ISSUE\",\"status\":\"OPEN\",\"message\":null,\"createdAt\":\"2026-08-12T01:00:00Z\",\"details\":{\"accountAlias\":\"국어 담당\",\"recipientEmail\":\"reader@example.test\",\"creditScope\":\"SHARED\",\"creditAmount\":null,\"invoiceType\":null}},"
                     + "{\"id\":\"ad769b7f-5e74-40ad-94d3-1cccd1198076\",\"type\":\"ACCOUNT_ISSUE\",\"status\":\"CANCELED\",\"message\":null,\"createdAt\":\"2026-10-02\"}]",
                 "/api/org/notices" => "[{\"id\":\"ad769b7f-5e74-40ad-94d3-1cccd1198074\",\"scope\":\"ORG\",\"title\":\"공지\",\"body\":\"내용\",\"createdAt\":\"2026-10-03\"}]",
-                "/api/org/orders" => "{\"receiptEmail\":\"billing@example.test\",\"items\":[{\"id\":\"ad769b7f-5e74-40ad-94d3-1cccd1198075\",\"orderDate\":\"2026-01-01\",\"description\":\"계약\",\"amountKrw\":1000,\"creditAmount\":1000,\"paidAt\":null,\"invoiceStatus\":\"PENDING\",\"receiptFileName\":null}]}",
+                "/api/org/orders" => "{\"receiptEmail\":\"billing@example.test\",\"items\":[{\"id\":\"ad769b7f-5e74-40ad-94d3-1cccd1198075\",\"orderDate\":\"2026-01-01\",\"description\":\"계약\",\"amountKrw\":1000,\"supplyAmountKrw\":909,\"vatAmountKrw\":91,\"creditAmount\":1000,\"paidAt\":null,\"invoiceStatus\":\"PENDING\",\"receiptFileName\":null}]}",
                 _ => "{}"
             };
             return Json(HttpStatusCode.OK, "{\"isSuccess\":true,\"result\":" + result + "}");

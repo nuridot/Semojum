@@ -160,7 +160,7 @@ public sealed partial class InstitutionWindow
             var jobs = await Client.AccountJobsAsync(account.LoginId, ct: Lifetime.Token);
             var detail = new InstitutionAccountDetailDialog(account, jobs,
                 locked => Client.SetLockAsync(account.LoginId, locked, Lifetime.Token),
-                (alias, email, limit) => Client.UpdateAccountAsync(account.LoginId, alias, email, limit, Lifetime.Token)) { Owner = ModalOwner };
+                (alias, limit) => Client.UpdateAccountAsync(account.LoginId, alias, limit, Lifetime.Token)) { Owner = ModalOwner };
             if (detail.ShowDialog() == true) await RefreshAsync();
         }
         catch (Exception ex) { ErrorText.Text = "계정 정보를 불러오지 못했습니다. " + ex.Message; }

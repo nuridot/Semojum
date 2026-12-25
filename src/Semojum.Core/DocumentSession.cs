@@ -261,6 +261,8 @@ public sealed partial class DocumentSession : ObservableObject
     public Dictionary<int, double?> OcrConfidence { get; } = [];
     /// <summary>Last "kept locally only" notice shown for this document, so repeated saves do not repeat the same dialog. Not persisted.</summary>
     public string? LastSyncNotice { get; set; }
+    /// <summary>Login ID that already saw the 403 COMMON4003 foreign-organization save notice for this open document, so repeated saves stay local without repeating the dialog. Not persisted.</summary>
+    public string? ForeignSaveNoticeAccount { get; set; }
     public string WindowTitle => $"{(IsDirty ? "*" : "")}{Title} - 누리닷";
     partial void OnIsDirtyChanged(bool value) => OnPropertyChanged(nameof(WindowTitle));
     partial void OnLayoutChanged(PageLayout value) { ChangeVersion++; IsDirty = true; }
